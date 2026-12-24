@@ -1,0 +1,14 @@
+# Compiled executables
+int4-swiglu/bench_final
+gguf-quants/bench_gguf_quants_m4
+fa-gqa/bench_fa_m4
+fused-norm-rope/bench_fused_m4
+
+# Build / Metal compiler artifacts
+*.o
+*.air
+*.metallib
+*.dSYM/
+
+# OS / editor clutter
+.DS_Store

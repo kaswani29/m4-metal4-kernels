@@ -1,0 +1,51 @@
+// Shared by the Metal 3.2 and 4.0 sources. The runtime compiler receives
+// this file inline (newLibraryWithSource has no project include path).
+struct GemmParams { uint M, N, K; };
+struct Eight { half4 lo, hi; };
+
+template <bool FOLD>
+inline half4 lift4(uint w) {
+    half2 lo = as_type<half2>((w & 0x000f000fu) | 0x64006400u);
+    half2 hi = as_type<half2>((w & 0x00f000f0u) | 0x54005400u);
+    if (!FOLD) {
+        lo -= 1024.0h;
+        hi -= 64.0h;
+    }
+    return half4(lo, hi);
+}
+
+// A 32-row panel spans K uint4s. Each K group contains 64 uint4s,
+// ordered by row then half-group for BK=64, or the reverse for BK=32.
+// BN=16 selects one half of a panel. No row crosses a panel boundary.
+template <uint BN, uint BK, uint THREADS, uint STRIDE, bool TRANSPOSE>
+inline void stage_weights(device const uint4* codes, device const half2* affine,
+                          threadgroup half* W, uint n0, uint k0, uint K, uint tid) {
+    constexpr uint blocks = BK / 32;
+    uint base = (n0 / 32) * K + k0;
+    uint first = base + (n0 % 32) * blocks;
+    uint sz0 = (n0 / 32) * (K / 2) + (k0 / 64) * 32 + n0 % 32;
+    #pragma unroll
+    for (uint i = tid; i < BN * blocks; i += THREADS) {
+        uint row = i / blocks, k = (i % blocks) * 32;
+        uint4 q = codes[first + i];
+        half2 sz = affine[sz0 + row];
+        #pragma unroll
+        for (uint j = 0; j < 4; ++j) {
+            uint w = q[j];
+            half4 lo = fma(lift4<false>(w), half4(sz.x), half4(sz.y));
+            half4 hi = fma(lift4<false>(w >> 8), half4(sz.x), half4(sz.y));
+            uint col = k + 8*j;
+            if (TRANSPOSE) {
+                #pragma unroll
+                for (uint d = 0; d < 4; ++d) {
+                    W[(col + d) * STRIDE + row] = lo[d];
+                    W[(col + d + 4) * STRIDE + row] = hi[d];
+                }
+            } else {
+                threadgroup half4* dst = (threadgroup half4*)(W + row * STRIDE + col);
+                dst[0] = lo;
+                dst[1] = hi;
+            }
+        }
+    }
+}
